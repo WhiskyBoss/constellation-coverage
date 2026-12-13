@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>衛星星座覆蓋模擬 Constellation Coverage</title>
+<style>
+:root{--bg:#04141a;--card:#0b2733;--card2:#071c25;--ink:#e8fbff;--mut:#93bcc7;--acc:#2ee6c8;--acc2:#ffd166;--warn:#ffb347;--bad:#ff7b7b;--line:#175263}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1000px 500px at 80% -10%,#0a4a5e,transparent),var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;line-height:1.55}
+header,main,footer{max-width:1080px;margin:auto;padding:16px}h1{margin:.2em 0;font-size:clamp(1.55rem,5vw,2.4rem)}h2{font-size:1.12rem;margin:.2em 0 .6em;color:var(--acc)}
+.sub{color:var(--mut)}.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:860px){.grid{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
+.card{background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:14px;padding:16px}
+label{display:block;margin:12px 0 4px;font-weight:600}label .val{color:var(--acc2);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;padding:9px;border-radius:8px;border:1px solid var(--line);background:#04161d;color:var(--ink)}
+button{background:#0d3542;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;margin:4px 4px 4px 0;cursor:pointer;font-size:.95rem}button:hover,button.on{background:var(--acc);color:#03252b;font-weight:700}
+canvas{width:100%;height:auto;background:#03141b;border:1px solid var(--line);border-radius:10px;display:block}
+.kv{display:grid;grid-template-columns:1fr auto;gap:6px 12px}.kv b{color:var(--acc2);text-align:right;font-variant-numeric:tabular-nums}.kv span{color:var(--mut)}
+.note{font-size:.9rem;color:var(--mut);border-left:3px solid var(--acc);padding:6px 10px;background:#ffffff10;border-radius:0 8px 8px 0;margin:10px 0}
+code{color:var(--acc)}footer{color:var(--mut);font-size:.88rem}
+.legend{font-size:.85rem;color:var(--mut)} .sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin:0 4px 0 10px;vertical-align:middle}
+</style>
+</head>
+<body>
+<header>
+<h1>🛰️ 衛星星座覆蓋模擬</h1>
+<p class="sub">Walker 星座用三個數字描述：<code>T/P/F</code>（總衛星數／軌道面數／相位因子）。Delta 型軌道面均勻分布 360°，Star 型只分布 180°、相鄰面在極區逆向交會。本頁以真實軌道幾何計算每顆衛星的地面足跡、全球覆蓋率與重訪間隔——預設（GPS／Galileo／GLONASS／Iridium／Starlink）皆為<b>近似參數</b>。</p>
+<div id="presets"></div>
+<p class="note" id="presetNote"></p>
+</header>
+<main class="grid">
+<section class="card">
+<h2>星座參數（Walker）</h2>
+<label>型式</label>
+<select id="patternSelect">
+<option value="delta">Walker Delta（軌道面分布 360°）</option>
+<option value="star">Walker Star（軌道面分布 180°，極軌道常用）</option>
+</select>
+<label>軌道面數 P <span class="val" id="vP"></span></label>
+<input type="range" id="pSlider" min="1" max="72" step="1">
+<label>每面衛星數 S <span class="val" id="vS"></span></label>
+<input type="range" id="sSlider" min="1" max="40" step="1">
+<label>相位因子 F（0 ~ P−1） <span class="val" id="vF"></span></label>
+<input type="range" id="fSlider" min="0" max="71" step="1">
+<label>軌道傾角 i <span class="val" id="vInc"></span></label>
+<input type="range" id="incSlider" min="0" max="90" step="0.1">
+<label>軌道高度 h <span class="val" id="vAlt"></span></label>
+<input type="range" id="altSlider" min="2.48" max="4.56" step="0.005">
+<label>最低仰角 ε <span class="val" id="vEl"></span></label>
+<input type="range" id="elSlider" min="0" max="50" step="1">
+</section>
+<section class="card">
+<h2>時間與重訪觀測點</h2>
+<label>模擬時刻（小時） <span class="val" id="vEpoch"></span></label>
+<input type="range" id="epochSlider" min="0" max="24" step="0.05">
+<button id="playBtn">▶ 播放（衛星移動）</button>
+<label>重訪觀測點緯度 <span class="val" id="vLat"></span></label>
+<input type="range" id="latSlider" min="-85" max="85" step="1">
+<label>掃描圖變數（覆蓋率 vs …）</label>
+<select id="sweepSelect">
+<option value="alt">軌道高度 h</option>
+<option value="inc">軌道傾角 i</option>
+<option value="S">每面衛星數 S（總數 T）</option>
+<option value="el">最低仰角 ε</option>
+</select>
+<p class="note">重訪統計以 1 分鐘步長模擬 24 小時：觀測點（經度 0°）有多少時間至少有 1 顆衛星在最低仰角以上、最長連續空窗多久。播放時地圖即時更新，統計數字於暫停／調整後重算。</p>
+</section>
+<section class="card">
+<h2>軌道與足跡</h2>
+<div class="kv" id="kvOrbit"></div>
+</section>
+<section class="card">
+<h2>覆蓋與重訪</h2>
+<div class="kv" id="kvCov"></div>
+</section>
+<section class="card wide">
+<h2>全球覆蓋地圖（等距圓柱投影，示意）</h2>
+<canvas id="mapCanvas" width="960" height="480"></canvas>
+<p class="legend"><span class="sw" style="background:#123f4d"></span>無衛星覆蓋<span class="sw" style="background:#159a8c"></span>≥1 顆<span class="sw" style="background:#ffd166"></span>≥4 顆（GNSS 定位量級）<span class="sw" style="background:#fff;border-radius:50%"></span>衛星星下點。格線每 30°，粗線為赤道；無海岸線（示意圖）。衛星數 ≤ 70 時繪出足跡圓。</p>
+</section>
+<section class="card">
+<h2>覆蓋率 vs 緯度</h2>
+<canvas id="latCanvas" width="640" height="400"></canvas>
+<p class="legend">每個緯度帶中至少有 1 顆衛星覆蓋的經度比例。傾角決定覆蓋的緯度上限：|緯度| ≳ i + 足跡半角處永遠無覆蓋。</p>
+</section>
+<section class="card">
+<h2>覆蓋率掃描</h2>
+<canvas id="sweepCanvas" width="640" height="400"></canvas>
+<p class="legend">實線：格點模擬；虛線：Poisson 隨機放置近似 <code>1−e<sup>−Tf</sup></code>（f 為單星足跡佔地球表面比例，僅適用於高度／數量／仰角掃描；傾角掃描無此近似，因為隨機模型與傾角無關）。</p>
+</section>
+<section class="card wide">
+<h2>公式與簡化說明</h2>
+<p class="note">
+圓軌道：<code>a = R + h</code>，週期 <code>T<sub>orb</sub> = 2π√(a³/μ)</code>，速率 <code>v = √(μ/a)</code>（μ = 398,600 km³/s²，R = 6,371 km）。
+最低仰角 ε 下的足跡地心半角 <code>λ<sub>max</sub> = arccos[(R/(R+h))·cos ε] − ε</code>，足跡面積佔全球 <code>(1−cos λ<sub>max</sub>)/2</code>。
+Walker Delta：升交點赤經間隔 360°/P；Star：180°/P；同面間隔 360°/S；相鄰面相位差 <code>F·360°/T</code>。
+覆蓋率以經緯格點（面積權重 cos 緯度）逐點檢查與各星下點的角距離模擬，非解析公式。
+簡化：球形地球、圓軌道、忽略 J2 攝動與大氣阻力、忽略鏈路預算／容量／遮蔽、預設參數為近似值（實際星座持續變動）。
+</p>
+</section>
+</main>
+<footer>
+<p><b>免責聲明：</b>本網站為非營利教育模擬，僅供教學與概念理解；GPS／Galileo／GLONASS／Iridium／Starlink 等預設為近似參數，不代表各系統的實際衛星位置、服務範圍或可用性。覆蓋與重訪數字為簡化模型估計，不構成導航、通訊或工程設計依據。</p>
+</footer>
+<script>
+"use strict";
+const RE=6371, MU=398600.4418, OMEGA_E=2*Math.PI/86164.0905, D2R=Math.PI/180;
+const state={preset:"gps",pattern:"delta",P:6,S:4,F:2,inc:55,altKm:20200,elMin:10,
+  epochH:0,latPoint:25,sweepVar:"alt"};
+
+/* ---------- core math ---------- */
+function orbitalPeriodSec(altKm){const a=RE+altKm;return 2*Math.PI*Math.sqrt(a*a*a/MU);}
+function orbitalVelocityKmS(altKm){return Math.sqrt(MU/(RE+altKm));}
+function footprintLambdaRad(altKm,elMinDeg){
+  const el=elMinDeg*D2R;
+  return Math.acos(Math.min(1,(RE/(RE+altKm))*Math.cos(el)))-el;
+}
+function footprintFraction(altKm,elMinDeg){
+  return (1-Math.cos(footprintLambdaRad(altKm,elMinDeg)))/2;
+}
+function poissonCoverage(T,altKm,elMinDeg){
+  return 1-Math.exp(-T*footprintFraction(altKm,elMinDeg));
+}
+/* Walker elements: RAAN and initial argument of latitude per satellite (degrees) */
+function walkerElements(st){
+  const T=st.P*st.S,out=[];
+  const raanStep=(st.pattern==="star"?180:360)/st.P;
+  for(let k=0;k<st.P;k++)for(let j=0;j<st.S;j++){
+    out.push({plane:k,raanDeg:k*raanStep,
+      u0Deg:j*360/st.S+k*st.F*360/T});
+  }
+  return out;
+}
+/* sub-satellite points + ECI unit vectors at time tSec */
+function satellitePositions(st,tSec){
+  const a=RE+st.altKm,n=2*Math.PI/orbitalPeriodSec(st.altKm);
+  const inc=st.inc*D2R,ci=Math.cos(inc),si=Math.sin(inc);
+  const gmst=OMEGA_E*tSec;
+  return walkerElements(st).map(el=>{
+    const Om=el.raanDeg*D2R,u=el.u0Deg*D2R+n*tSec;
+    const cu=Math.cos(u),su=Math.sin(u),cO=Math.cos(Om),sO=Math.sin(Om);
+    const x=cu*cO-su*sO*ci, y=cu*sO+su*cO*ci, z=su*si; // ECI unit vector
+    let lon=Math.atan2(y,x)-gmst;
+    lon=((lon+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;
+    return {x,y,z,latDeg:Math.asin(Math.max(-1,Math.min(1,z)))/D2R,lonDeg:lon/D2R,plane:el.plane};
+  });
+}
+/* grid coverage simulation; returns fractions weighted by cos(lat) */
+function coverageStats(st,tSec,stepDeg){
+  const sats=satellitePositions(st,tSec);
+  const cosLam=Math.cos(footprintLambdaRad(st.altKm,st.elMin));
+  const step=stepDeg||(sats.length>300?3:2);
+  let wTot=0,w1=0,w4=0,wCount=0;
+  let eqW=0,eq1=0,polW=0,pol1=0;
+  const latProfile=[],cells=[];
+  for(let lat=-90+step/2;lat<90;lat+=step){
+    const la=lat*D2R,cl=Math.cos(la),sl=Math.sin(la),w=cl;
+    let rowCov=0,rowN=0;
+    for(let lon=-180+step/2;lon<180;lon+=step){
+      const lo=lon*D2R;
+      // grid point unit vector in ECI at tSec (Earth rotated by OMEGA_E*t)
+      const th=lo+OMEGA_E*tSec;
+      const gx=cl*Math.cos(th),gy=cl*Math.sin(th),gz=sl;
+      let cnt=0;
+      for(let s=0;s<sats.length;s++){
+        const q=sats[s];
+        if(gx*q.x+gy*q.y+gz*q.z>=cosLam)cnt++;
+      }
+      wTot+=w;wCount+=w*cnt;rowN++;
+      if(cnt>=1){w1+=w;rowCov++;}
+      if(cnt>=4)w4+=w;
+      if(Math.abs(lat)<=10){eqW+=w;if(cnt>=1)eq1+=w;}
+      if(Math.abs(lat)>=75){polW+=w;if(cnt>=1)pol1+=w;}
+      cells.push({lat,lon,count:cnt});
+    }
+    latProfile.push({lat,cov:rowN?rowCov/rowN:0});
+  }
+  return {cov1:w1/wTot,cov4:w4/wTot,meanCount:wCount/wTot,
+    equatorCov:eqW?eq1/eqW:0,polarCov:polW?pol1/polW:0,
+    latProfile,cells,stepDeg:step,nSat:sats.length};
+}
+/* fast coverage fraction only (early exit) for sweeps */
+function coverageFractionFast(st,tSec,stepDeg){
+  const sats=satellitePositions(st,tSec);
+  const cosLam=Math.cos(footprintLambdaRad(st.altKm,st.elMin));
+  let wTot=0,w1=0;
+  for(let lat=-90+stepDeg/2;lat<90;lat+=stepDeg){
+    const la=lat*D2R,cl=Math.cos(la),sl=Math.sin(la),w=cl;
+    for(let lon=-180+stepDeg/2;lon<180;lon+=stepDeg){
+      const th=lon*D2R+OMEGA_E*tSec;
+      const gx=cl*Math.cos(th),gy=cl*Math.sin(th),gz=sl;
+      let hit=0;
+      for(let s=0;s<sats.length;s++){const q=sats[s];
+        if(gx*q.x+gy*q.y+gz*q.z>=cosLam){hit=1;break;}}
+      wTot+=w;if(hit)w1+=w;
+    }
+  }
+  return w1/wTot;
+}
+/* revisit simulation for a ground point (lat, lon=0), 1-min steps */
+function revisitStats(st,latDeg,hours,stepSec){
+  hours=hours||24;stepSec=stepSec||60;
+  const cosLam=Math.cos(footprintLambdaRad(st.altKm,st.elMin));
+  const la=latDeg*D2R,cl=Math.cos(la),sl=Math.sin(la);
+  const steps=Math.round(hours*3600/stepSec);
+  const els=walkerElements(st),n=2*Math.PI/orbitalPeriodSec(st.altKm);
+  const ci=Math.cos(st.inc*D2R),si=Math.sin(st.inc*D2R);
+  const pre=els.map(e=>({cO:Math.cos(e.raanDeg*D2R),sO:Math.sin(e.raanDeg*D2R),u0:e.u0Deg*D2R}));
+  let coveredSteps=0,gap=0,maxGap=0,gaps=[];
+  for(let k=0;k<steps;k++){
+    const t=k*stepSec,th=OMEGA_E*t; // point ECI longitude (lon0=0)
+    const gx=cl*Math.cos(th),gy=cl*Math.sin(th),gz=sl;
+    let hit=false;
+    for(let s=0;s<pre.length;s++){const q=pre[s],u=q.u0+n*t;
+      const cu=Math.cos(u),su=Math.sin(u);
+      const x=cu*q.cO-su*q.sO*ci,y=cu*q.sO+su*q.cO*ci,z=su*si;
+      if(gx*x+gy*y+gz*z>=cosLam){hit=true;break;}}
+    if(hit){coveredSteps++;if(gap>0){gaps.push(gap);gap=0;}}
+    else{gap++;if(gap>maxGap)maxGap=gap;}
+  }
+  if(gap>0)gaps.push(gap);
+  const meanGapMin=gaps.length?gaps.reduce((a,b)=>a+b,0)/gaps.length*stepSec/60:0;
+  return {coveredFrac:coveredSteps/steps,maxGapMin:maxGap*stepSec/60,
+    meanGapMin,nGaps:gaps.length,stepSec};
+}
+
+/* ---------- presets (approximate, labelled on-page) ---------- */
+const PRESETS={
+ gps:{name:"GPS-like（近似）",pattern:"delta",P:6,S:4,F:2,inc:55,altKm:20200,elMin:10,
+   note:"GPS 近似：Walker Delta 24/6/2、傾角 55°、高度約 20,200 km（週期約半個恆星日）。實際在軌衛星多於 24 顆且持續更新。"},
+ galileo:{name:"Galileo-like（近似）",pattern:"delta",P:3,S:8,F:1,inc:56,altKm:23222,elMin:10,
+   note:"Galileo 近似：24/3/1、傾角 56°、高度約 23,222 km。比 GPS 高，足跡更大、週期更長。"},
+ glonass:{name:"GLONASS-like（近似）",pattern:"delta",P:3,S:8,F:1,inc:64.8,altKm:19100,elMin:10,
+   note:"GLONASS 近似：24/3/1、傾角 64.8°（高緯覆蓋較佳）、高度約 19,100 km。"},
+ iridium:{name:"Iridium-like（近似）",pattern:"star",P:6,S:11,F:2,inc:86.4,altKm:780,elMin:8,
+   note:"Iridium 近似：Walker Star 66/6/2、近極軌道 86.4°、高度約 780 km——Star 型讓極區覆蓋密集、赤道較稀疏。"},
+ starlink:{name:"Starlink 殼層1（近似）",pattern:"delta",P:72,S:22,F:1,inc:53,altKm:550,elMin:25,
+   note:"Starlink 第一殼層近似：72 面 × 22 顆 = 1,584 顆、傾角 53°、高度約 550 km、最低仰角以 25° 計。實際星座多殼層、數量持續增加；53° 傾角意味極區無此殼層覆蓋。"},
+ geo:{name:"GEO 三星（近似）",pattern:"delta",P:3,S:1,F:0,inc:0,altKm:35786,elMin:10,
+   note:"地球同步軌道三星近似：高度 35,786 km、赤道上空均布。單星足跡涵蓋約 42% 地表（仰角 0°），但高緯度永遠看不到。"}
+};
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+let lastStats=null,lastRevisit=null,lastSweep=null,playing=false,playTimer=null,debTimer=null;
+function pct(x,d){return (x*100).toFixed(d===undefined?1:d)+"%";}
+function buildPresets(){
+  const box=$("presets");box.innerHTML="";
+  for(const key of Object.keys(PRESETS)){
+    const b=document.createElement("button");b.textContent=PRESETS[key].name;b.dataset.key=key;
+    if(key===state.preset)b.className="on";
+    b.onclick=()=>applyPreset(key);box.appendChild(b);
+  }
+}
+function syncControls(){
+  $("patternSelect").value=state.pattern;
+  $("pSlider").value=state.P;$("sSlider").value=state.S;$("fSlider").value=state.F;
+  $("incSlider").value=state.inc;$("altSlider").value=Math.log10(state.altKm);
+  $("elSlider").value=state.elMin;$("epochSlider").value=state.epochH;
+  $("latSlider").value=state.latPoint;$("sweepSelect").value=state.sweepVar;
+}
+function applyPreset(key){
+  const p=PRESETS[key];
+  Object.assign(state,{preset:key,pattern:p.pattern,P:p.P,S:p.S,F:p.F,inc:p.inc,altKm:p.altKm,elMin:p.elMin});
+  buildPresets();syncControls();update();
+}
+function sweepData(){
+  const v=state.sweepVar,pts=[];const N=13;
+  for(let i=0;i<N;i++){
+    const st=Object.assign({},state);let x,label;
+    if(v==="alt"){x=Math.pow(10,Math.log10(300)+(Math.log10(36000)-Math.log10(300))*i/(N-1));st.altKm=x;label=Math.round(x);}
+    else if(v==="inc"){x=90*i/(N-1);st.inc=x;label=x;}
+    else if(v==="S"){x=Math.max(1,Math.round(1+(Math.max(2,state.S*2)-1)*i/(N-1)));st.S=x;label=x*state.P;}
+    else{x=50*i/(N-1);st.elMin=x;label=x;}
+    const cov=coverageFractionFast(st,state.epochH*3600,4);
+    const pois=v==="inc"?null:poissonCoverage(st.P*st.S,st.altKm,st.elMin);
+    pts.push({x,label,cov,pois});
+  }
+  return pts;
+}
+function update(){
+  if(state.F>state.P-1)state.F=Math.max(0,state.P-1);
+  const T=state.P*state.S;
+  if(PRESETS[state.preset])$("presetNote").textContent=PRESETS[state.preset].note;
+  $("vP").textContent="= "+state.P;$("vS").textContent="= "+state.S+"（T = "+T+" 顆）";
+  $("vF").textContent="= "+state.F+"（相鄰面相位差 "+(state.F*360/T).toFixed(1)+"°）";
+  $("vInc").textContent="= "+state.inc.toFixed(1)+"°";
+  $("vAlt").textContent="= "+Math.round(state.altKm).toLocaleString()+" km";
+  $("vEl").textContent="= "+state.elMin.toFixed(0)+"°";
+  $("vEpoch").textContent="= "+state.epochH.toFixed(2)+" 小時";
+  $("vLat").textContent="= "+state.latPoint.toFixed(0)+"°";
+  const period=orbitalPeriodSec(state.altKm);
+  const lamDeg=footprintLambdaRad(state.altKm,state.elMin)/D2R;
+  const frac=footprintFraction(state.altKm,state.elMin);
+  const stats=coverageStats(state,state.epochH*3600);
+  const rev=revisitStats(state,state.latPoint,24,60);
+  lastStats=stats;lastRevisit=rev;lastSweep=sweepData();
+  $("kvOrbit").innerHTML=
+    "<span>Walker 標記 T/P/F</span><b>"+T+"/"+state.P+"/"+state.F+"（"+(state.pattern==="star"?"Star":"Delta")+"）</b>"+
+    "<span>軌道週期</span><b>"+(period>=5400?(period/3600).toFixed(2)+" 小時":(period/60).toFixed(1)+" 分鐘")+"</b>"+
+    "<span>軌道速率</span><b>"+orbitalVelocityKmS(state.altKm).toFixed(2)+" km/s</b>"+
+    "<span>每圈地面軌跡西移（地球自轉）</span><b>"+(360*period/86164.0905).toFixed(1)+"°</b>"+
+    "<span>足跡地心半角 λ<sub>max</sub></span><b>"+lamDeg.toFixed(1)+"°</b>"+
+    "<span>足跡地面半徑</span><b>"+Math.round(RE*footprintLambdaRad(state.altKm,state.elMin)).toLocaleString()+" km</b>"+
+    "<span>單星足跡佔地表</span><b>"+pct(frac,2)+"</b>"+
+    "<span>覆蓋緯度上限（約 i+λ<sub>max</sub>）</span><b>"+Math.min(90,state.inc+lamDeg).toFixed(0)+"°</b>";
+  $("kvCov").innerHTML=
+    "<span>全球覆蓋率（≥1 顆，格點模擬 "+stats.stepDeg+"°）</span><b>"+pct(stats.cov1)+"</b>"+
+    "<span>≥4 顆同時可見比例</span><b>"+pct(stats.cov4)+"</b>"+
+    "<span>平均同時可見衛星數</span><b>"+stats.meanCount.toFixed(1)+" 顆</b>"+
+    "<span>赤道帶（|緯|≤10°）覆蓋</span><b>"+pct(stats.equatorCov)+"</b>"+
+    "<span>極區（|緯|≥75°）覆蓋</span><b>"+pct(stats.polarCov)+"</b>"+
+    "<span>Poisson 近似覆蓋率 1−e<sup>−Tf</sup></span><b>"+pct(poissonCoverage(T,state.altKm,state.elMin))+"</b>"+
+    "<span>觀測點（緯 "+state.latPoint.toFixed(0)+"°）24h 有覆蓋時間</span><b>"+pct(rev.coveredFrac)+"</b>"+
+    "<span>最長連續空窗</span><b>"+(rev.maxGapMin>=60?(rev.maxGapMin/60).toFixed(1)+" 小時":rev.maxGapMin.toFixed(0)+" 分鐘")+"</b>"+
+    "<span>平均空窗（"+rev.nGaps+" 段）</span><b>"+(rev.nGaps?rev.meanGapMin.toFixed(0)+" 分鐘":"無空窗")+"</b>";
+  drawMap(stats);drawLat(stats);drawSweep(lastSweep);
+}
+function updateDebounced(){clearTimeout(debTimer);debTimer=setTimeout(update,180);}
+function ctx2d(id){const cv=$(id);if(!cv||!cv.getContext)return null;
+  const ctx=cv.getContext("2d");return ctx?{cv,ctx}:null;}
+function drawMap(stats){
+  const g=ctx2d("mapCanvas");if(!g)return;const{cv,ctx}=g,W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  const px=lon=>(lon+180)/360*W, py=lat=>(90-lat)/180*H;
+  if(stats){
+    const cw=stats.stepDeg/360*W,ch=stats.stepDeg/180*H;
+    for(const c of stats.cells){
+      ctx.fillStyle=c.count>=4?"rgba(255,209,102,0.75)":c.count>=1?"rgba(21,154,140,0.75)":"rgba(18,63,77,0.9)";
+      ctx.fillRect(px(c.lon-stats.stepDeg/2),py(c.lat+stats.stepDeg/2),cw+0.5,ch+0.5);
+    }
+  }
+  ctx.strokeStyle="rgba(147,188,199,0.35)";ctx.fillStyle="#93bcc7";ctx.font="13px system-ui";ctx.lineWidth=1;
+  for(let lon=-180;lon<=180;lon+=30){ctx.beginPath();ctx.moveTo(px(lon),0);ctx.lineTo(px(lon),H);ctx.stroke();
+    if(lon<180)ctx.fillText(lon+"°",px(lon)+3,H-6);}
+  for(let lat=-60;lat<=60;lat+=30){ctx.beginPath();ctx.moveTo(0,py(lat));ctx.lineTo(W,py(lat));ctx.stroke();
+    ctx.fillText(lat+"°",4,py(lat)-4);}
+  ctx.strokeStyle="rgba(255,255,255,0.55)";ctx.lineWidth=1.6;
+  ctx.beginPath();ctx.moveTo(0,py(0));ctx.lineTo(W,py(0));ctx.stroke();
+  const sats=satellitePositions(state,state.epochH*3600);
+  if(sats.length<=70){ // footprint circles via destination-point sampling
+    const lam=footprintLambdaRad(state.altKm,state.elMin);
+    ctx.strokeStyle="rgba(46,230,200,0.55)";ctx.lineWidth=1.2;
+    for(const s of sats){
+      const la1=s.latDeg*D2R,lo1=s.lonDeg*D2R;let pen=false;
+      ctx.beginPath();
+      for(let brg=0;brg<=360;brg+=10){
+        const br=brg*D2R;
+        const la2=Math.asin(Math.sin(la1)*Math.cos(lam)+Math.cos(la1)*Math.sin(lam)*Math.cos(br));
+        const lo2=lo1+Math.atan2(Math.sin(br)*Math.sin(lam)*Math.cos(la1),
+          Math.cos(lam)-Math.sin(la1)*Math.sin(la2));
+        let lonDeg=lo2/D2R;lonDeg=((lonDeg+540)%360)-180;
+        const x=px(lonDeg),y=py(la2/D2R);
+        if(!pen||Math.abs(lonDeg-(s.lonDeg))>170&&brg>0){ctx.moveTo(x,y);pen=true;}
+        else ctx.lineTo(x,y);
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle="#ffffff";
+  for(const s of sats){ctx.beginPath();ctx.arc(px(s.lonDeg),py(s.latDeg),sats.length>300?1.6:3,0,2*Math.PI);ctx.fill();}
+}
+function drawLat(stats){
+  const g=ctx2d("latCanvas");if(!g)return;const{cv,ctx}=g,W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  const padL=46,padR=14,padT=16,padB=38,pw=W-padL-padR,ph=H-padT-padB;
+  ctx.strokeStyle="#175263";ctx.fillStyle="#93bcc7";ctx.font="13px system-ui";ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=padT+ph*i/4;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+    ctx.fillText((100-i*25)+"%",8,y+4);}
+  for(const lat of[-90,-60,-30,0,30,60,90]){
+    const x=padL+pw*(lat+90)/180;ctx.fillText(lat+"°",x-12,H-14);}
+  ctx.fillText("緯度 →",padL,H-2+0);
+  ctx.strokeStyle="#2ee6c8";ctx.lineWidth=2.2;ctx.beginPath();
+  stats.latProfile.forEach((p,i)=>{
+    const x=padL+pw*(p.lat+90)/180,y=padT+ph*(1-p.cov);
+    if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+  const x0=padL+pw*(state.latPoint+90)/180;
+  ctx.strokeStyle="#ffd166";ctx.lineWidth=1.4;ctx.beginPath();
+  ctx.moveTo(x0,padT);ctx.lineTo(x0,padT+ph);ctx.stroke();
+  ctx.fillStyle="#ffd166";ctx.fillText("觀測點",x0-20,padT-3);
+}
+function drawSweep(pts){
+  const g=ctx2d("sweepCanvas");if(!g)return;const{cv,ctx}=g,W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  const padL=46,padR=14,padT=16,padB=38,pw=W-padL-padR,ph=H-padT-padB;
+  const names={alt:"軌道高度 h（km，log）",inc:"傾角 i（°）",S:"總衛星數 T",el:"最低仰角 ε（°）"};
+  ctx.strokeStyle="#175263";ctx.fillStyle="#93bcc7";ctx.font="13px system-ui";ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=padT+ph*i/4;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+    ctx.fillText((100-i*25)+"%",8,y+4);}
+  ctx.fillText(names[state.sweepVar]+" →",padL,H-8);
+  const xs=pts.map(p=>state.sweepVar==="alt"?Math.log10(p.x):p.x);
+  const xMin=Math.min.apply(null,xs),xMax=Math.max.apply(null,xs);
+  const X=v=>padL+pw*(v-xMin)/Math.max(1e-9,xMax-xMin);
+  const line=(key,color,dash)=>{
+    ctx.strokeStyle=color;ctx.lineWidth=2.2;ctx.setLineDash(dash||[]);ctx.beginPath();
+    let started=false;
+    pts.forEach((p,i)=>{if(p[key]===null||p[key]===undefined)return;
+      const x=X(xs[i]),y=padT+ph*(1-p[key]);
+      if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);});
+    ctx.stroke();ctx.setLineDash([]);
+  };
+  line("pois","#ffd166",[6,5]);
+  line("cov","#2ee6c8");
+  ctx.fillStyle="#2ee6c8";ctx.fillText("— 格點模擬",W-190,padT+4);
+  if(state.sweepVar!=="inc"){ctx.fillStyle="#ffd166";ctx.fillText("- - Poisson 近似",W-190,padT+22);}
+  ctx.fillStyle="#93bcc7";
+  ctx.fillText(String(Math.round(pts[0].label)),padL,padT+ph+18);
+  const last=String(Math.round(pts[pts.length-1].label));
+  ctx.fillText(last,W-padR-ctx.measureText(last).width,padT+ph+18);
+}
+function markCustom(){if(state.preset){state.preset="";buildPresets();
+  $("presetNote").textContent="自訂參數（已偏離預設）。";}}
+function bind(id,fn,deb){$(id).addEventListener("input",e=>{fn(parseFloat(e.target.value));
+  if(id!=="epochSlider"&&id!=="latSlider")markCustom();
+  if(deb)updateDebounced();else update();});}
+bind("pSlider",v=>state.P=Math.round(v),true);
+bind("sSlider",v=>state.S=Math.round(v),true);
+bind("fSlider",v=>state.F=Math.round(v),true);
+bind("incSlider",v=>state.inc=v,true);
+bind("altSlider",v=>state.altKm=Math.pow(10,v),true);
+bind("elSlider",v=>state.elMin=v,true);
+bind("epochSlider",v=>state.epochH=v,true);
+bind("latSlider",v=>state.latPoint=v,true);
+$("patternSelect").addEventListener("change",e=>{state.pattern=e.target.value;markCustom();update();});
+$("sweepSelect").addEventListener("change",e=>{state.sweepVar=e.target.value;update();});
+$("playBtn").addEventListener("click",()=>{
+  playing=!playing;$("playBtn").textContent=playing?"⏸ 暫停":"▶ 播放（衛星移動）";
+  if(playing){
+    playTimer=setInterval(()=>{
+      state.epochH=(state.epochH+0.02)%24;
+      $("epochSlider").value=state.epochH;
+      $("vEpoch").textContent="= "+state.epochH.toFixed(2)+" 小時";
+      drawMap(lastStats);
+    },80);
+  }else{clearInterval(playTimer);update();}
+});
+buildPresets();syncControls();update();
+
+window.__app={state,PRESETS,applyPreset,update,
+  orbitalPeriodSec,orbitalVelocityKmS,footprintLambdaRad,footprintFraction,
+  poissonCoverage,walkerElements,satellitePositions,coverageStats,
+  coverageFractionFast,revisitStats,sweepData,
+  get lastStats(){return lastStats;},get lastRevisit(){return lastRevisit;},
+  get lastSweep(){return lastSweep;}};
+</script>
+</body>
+</html>
